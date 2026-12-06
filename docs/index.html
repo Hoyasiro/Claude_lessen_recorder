@@ -124,6 +124,16 @@ input[type="date"], input[type="time"], input[type="text"], input[type="number"]
 .secondary { background: var(--surface); color: var(--ink); border: 1px solid var(--line); border-radius: var(--radius); padding: 12px; font-weight: 600; min-height: 48px; }
 .danger { background: var(--danger-soft); color: var(--danger); border: 0; border-radius: var(--radius); padding: 12px; font-weight: 700; min-height: 48px; }
 .pay-fix { display: block; margin-top: 8px; }
+.heat-kpis.spend-kpis { gap: 6px; grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.heat-kpis.spend-kpis span { font-size: 15px; font-weight: 700; font-variant-numeric: tabular-nums; }
+.spend-progs { display: grid; gap: 10px; margin-top: 12px; }
+.spend-row { display: grid; grid-template-columns: 1fr auto; gap: 2px 10px; padding-left: 10px; border-left: 3px solid var(--pc); }
+.spend-row .n { font-weight: 600; min-width: 0; overflow-wrap: anywhere; }
+.spend-row .v { font-variant-numeric: tabular-nums; color: var(--ink-2); font-size: 13px; text-align: right; }
+.spend-row .v b { color: var(--ink); font-size: 15px; }
+.spend-row .m { grid-column: 1 / -1; font-size: 12px; color: var(--muted); }
+#spendNote { margin-top: 10px; display: grid; gap: 4px; }
+#spendNote[hidden] { display: none; }
 .warn { background: var(--pay-soft); border-radius: var(--radius); padding: 12px 14px; font-size: 14px; display: grid; gap: 10px; }
 .btn-row { display: flex; gap: 8px; flex-wrap: wrap; }
 .btn-row > * { flex: 1 1 100px; }
@@ -440,6 +450,18 @@ nav.tabs button[aria-selected="true"] { color: var(--accent); }
       <h3>결제 내역</h3>
       <p class="sub">결제한 레슨부터 다음 결제 전까지가 한 주기 · 기간 선택과 관계없이 전체 기록 · 주기를 펼치면 세로선이 평균</p>
       <div class="pay-list" id="payBox"></div>
+    </div>
+    <div class="card chart-card" data-metric="spend">
+      <h3>레슨 지출</h3>
+      <div id="spendSeg" style="margin:6px 0 8px"></div>
+      <p class="sub" id="spendSub"></p>
+      <div class="heat-kpis spend-kpis" id="spendKpis"></div>
+      <div class="legend" id="spendLegend"></div>
+      <div class="chart" id="spendChart"></div>
+      <div class="spend-progs" id="spendProgs"></div>
+      <div class="hint" id="spendNote" hidden></div>
+      <button type="button" class="linkbtn" id="spendTableBtn">표로 보기</button>
+      <div class="tablev" id="spendTable" hidden></div>
     </div>
     <div class="card" data-metric="programs">
       <h3>프로그램별 통계</h3>
@@ -961,6 +983,21 @@ nav.tabs button[aria-selected="true"] { color: var(--accent); }
   }
   // 메모에 "결제"를 적고 결제 스위치는 꺼 둔 경우: 회차는 스위치로만 다시 세므로 켜자고 알려 준다
   const mentionsPay = (text) => /결제/.test(text) && !/미결제|결제\s*(안|못|예정|해야|할)|다음\s*결제/.test(text);
+  // 결제 스위치를 켤 때 메모가 비어 있으면 그 프로그램의 지난 결제 금액(예: 70만원/10회)을 채워 둔다
+  function lastPayText(pid, exceptId) {
+    const last = S.lessons.filter((l) => l.programId === pid && l.payment && l.id !== exceptId && payAmount(l.note))
+      .sort((a, b) => b.date.localeCompare(a.date))[0];
+    if (!last) return '';
+    const a = payAmount(last.note), man = a.won / 10000;
+    return (Number.isInteger(man * 10) ? man + '만원' : a.won.toLocaleString('ko-KR') + '원') + (a.units ? '/' + a.units + '회' : '');
+  }
+  function prefillPay(note, pay, pid, exceptId) {
+    pay.addEventListener('change', () => {
+      if (!pay.checked || note.value.trim() || !pid()) return;
+      const t = lastPayText(pid(), exceptId);
+      if (t) { note.value = t; note.dispatchEvent(new Event('input')); }
+    });
+  }
   function payNudge(box, note, pay) {
     const show = () => {
       box.hidden = pay.checked || !mentionsPay(note.value);
@@ -1326,6 +1363,7 @@ nav.tabs button[aria-selected="true"] { color: var(--accent); }
     const pay = el('input', { type: 'checkbox', id: 'edPay', 'aria-label': '결제' }); pay.checked = l.payment;
     const note = el('input', { type: 'text', id: 'edNote', value: l.note });
     const nudge = el('div', { class: 'warn', hidden: true });
+    prefillPay(note, pay, () => l.programId, l.id);
     payNudge(nudge, note, pay);
     const confirmBox = el('div', { class: 'warn', hidden: true },
       el('div', { text: '이 레슨을 시트에서 완전히 지울까요? 사정상 못 한 레슨이면 지우지 말고 "취소"로 두세요.' }),
@@ -1458,10 +1496,10 @@ nav.tabs button[aria-selected="true"] { color: var(--accent); }
 
   // ---------- 통계 ----------
   const METRICS = [
-    ['overview', '요약'], ['cycle', '결제 후 회차'], ['payments', '결제 내역'], ['programs', '프로그램별 통계'], ['monthly', '월별 레슨 수'], ['daily', '일별 활동'],
+    ['overview', '요약'], ['cycle', '결제 후 회차'], ['payments', '결제 내역'], ['spend', '지출'], ['programs', '프로그램별 통계'], ['monthly', '월별 레슨 수'], ['daily', '일별 활동'],
     ['progbar', '프로그램별 막대'], ['dow', '요일별'], ['cancel', '취소 현황']
   ];
-  const DEFAULT_PICKS = ['overview', 'cycle', 'payments', 'programs', 'monthly', 'daily'];
+  const DEFAULT_PICKS = ['overview', 'cycle', 'payments', 'spend', 'programs', 'monthly', 'daily'];
   let picked = DEFAULT_PICKS.slice();
   // 저장해 둔 선택은 유지하고, 그 뒤에 새로 생긴 통계는 기본 항목이면 켜 둔다
   try {
@@ -1501,6 +1539,7 @@ nav.tabs button[aria-selected="true"] { color: var(--accent); }
     if (picked.includes('overview')) statOverview(F);
     if (picked.includes('cycle')) statCycle(F);
     if (picked.includes('payments')) statPayments(F);
+    if (picked.includes('spend')) statSpend(F);
     if (picked.includes('programs')) statPrograms(F);
     if (picked.includes('monthly')) monthlyChart(F.months, F.rows);
     if (picked.includes('daily')) statDaily(F);
@@ -1685,6 +1724,88 @@ nav.tabs button[aria-selected="true"] { color: var(--accent); }
     const wrap = $('heatWrap'); wrap.replaceChildren(heat);
     wrap.scrollLeft = wrap.scrollWidth; // 최근 주가 먼저 보이게
   }
+  // ---------- 지출 ----------
+  // 결제한 레슨의 메모에서 금액을 읽는다: "70만원/10회", "71.5만원", "700,000원", "100만원/20회"
+  function payAmount(note) {
+    const t = String(note || '').replace(/\s+/g, '');
+    let won = 0;
+    const man = t.match(/(\d+(?:\.\d+)?)만(?:원)?/), plain = t.match(/(\d{1,3}(?:,\d{3})+|\d{4,})원/);
+    if (man) won = Math.round(parseFloat(man[1]) * 10000);
+    else if (plain) won = +plain[1].replace(/,/g, '');
+    if (!won) return null;
+    const u = t.match(/(\d+)회/);
+    return { won, units: u ? +u[1] : 0 };
+  }
+  // 결제한 레슨부터 다음 결제 전까지 완료한 레슨이 그 결제를 나눠 쓴다(회당 = 금액 ÷ 회수).
+  // 회수는 메모의 "N회" → 설정의 결제 주기 → 그 주기에 실제로 한 레슨 수 순서로 정한다.
+  function spendModel() {
+    const lessons = [], pays = [], unknown = { pays: [], before: [] };
+    S.programs.forEach((p) => {
+      const dn = S.lessons.filter((l) => l.programId === p.id && done(l)).sort((a, b) => a.date.localeCompare(b.date) || a.id.localeCompare(b.id));
+      const starts = []; dn.forEach((l, i) => { if (l.payment) starts.push(i); });
+      if (!starts.length) return;
+      dn.slice(0, starts[0]).forEach((l) => unknown.before.push(l));
+      starts.forEach((s, k) => {
+        const e = k + 1 < starts.length ? starts[k + 1] : dn.length, a = payAmount(dn[s].note);
+        if (!a) { unknown.pays.push(dn[s]); return; }
+        const units = a.units || +conf(p.id).cycle || (e - s);
+        pays.push({ l: dn[s], won: a.won, units, per: a.won / units });
+        dn.slice(s, e).forEach((l) => lessons.push({ l, cost: a.won / units }));
+      });
+    });
+    return { lessons, pays, unknown };
+  }
+  const fmtWon = (v) => (v >= 10000 ? (Math.round(v / 1000) / 10).toLocaleString('ko-KR') + '만원' : Math.round(v).toLocaleString('ko-KR') + '원');
+  function statSpend({ months, inScope }) {
+    const mode = S.spendMode || 'use', M = spendModel(), today = todayIso(), thisM = monthKey(today);
+    const keysOf = (arr) => seriesOrder(arr.map((x) => seriesKey(x.l.programId)));
+    const scoped = (mode === 'use' ? M.lessons.map((x) => ({ l: x.l, v: x.cost })) : M.pays.map((x) => ({ l: x.l, v: x.won }))).filter((x) => inScope(x.l));
+    const inRange = scoped.filter((x) => months.includes(monthKey(x.l.date)));
+    const keys = keysOf(inRange);
+    const data = months.map((m) => { const o = { m, total: 0 }; keys.forEach((k) => (o[k] = 0)); return o; });
+    const idx = Object.fromEntries(months.map((m, i) => [m, i]));
+    inRange.forEach((x) => { const d = data[idx[monthKey(x.l.date)]], k = seriesKey(x.l.programId); d[k] += x.v; d.total += x.v; });
+    const sum = (a) => a.reduce((t, d) => t + d.total, 0);
+    // 평균은 지난달까지(이번 달은 아직 진행 중), 지출이 처음 생긴 달부터
+    const firstIdx = data.findIndex((d) => d.total > 0);
+    const past = firstIdx < 0 ? [] : data.slice(firstIdx).filter((d) => d.m < thisM);
+    const last3 = past.slice(-3), cur = data.find((d) => d.m === thisM);
+    $('spendSeg').replaceChildren(segControl([['use', '사용 기준'], ['pay', '결제 기준']], mode, (v) => { S.spendMode = v; renderStats(); }));
+    $('spendSub').textContent = (mode === 'use'
+      ? '완료한 레슨마다 결제 금액 ÷ 회수를 그 달 지출로 봐요'
+      : '결제한 날의 금액을 그 달 지출로 봐요') + ' · 월평균은 지출이 처음 생긴 달부터 지난달까지 · 금액은 결제한 레슨 메모(예: 70만원/10회)에서 읽어요';
+    $('spendKpis').replaceChildren(
+      el('div', null, el('small', { text: '이번 달' }), el('span', { text: fmtWon(cur ? cur.total : 0) })),
+      el('div', null, el('small', { text: '월평균' }), el('span', { text: past.length ? fmtWon(sum(past) / past.length) : '-' })),
+      el('div', null, el('small', { text: '최근 3개월' }), el('span', { text: last3.length ? fmtWon(sum(last3) / last3.length) : '-' })),
+      el('div', null, el('small', { text: '기간 합계' }), el('span', { text: fmtWon(sum(data)) })));
+    $('spendLegend').replaceChildren(...keys.map((k) => el('span', null, el('i', { style: 'background:' + seriesColor(k) }), seriesName(k))));
+    if (!inRange.length) $('spendChart').replaceChildren(el('div', { class: 'empty', text: '선택한 기간에 금액을 아는 결제가 없어요. 결제한 레슨 메모에 "70만원/10회"처럼 적으면 계산돼요.' }));
+    else stackChart($('spendChart'), data, keys, seriesName, seriesColor, fmtWon, (v) => (v ? Math.round(v / 10000) + '만' : '0'), '월별 레슨 지출 막대 차트');
+    // 프로그램별: 기간 지출, 결제 횟수·금액, 지금 회당 단가
+    const rows = sortedPrograms().map((p) => {
+      const mine = inRange.filter((x) => x.l.programId === p.id), pp = M.pays.filter((x) => x.l.programId === p.id);
+      const inPay = pp.filter((x) => inScope(x.l) && months.includes(monthKey(x.l.date)));
+      return { p, total: mine.reduce((t, x) => t + x.v, 0), n: inPay.length, paid: inPay.reduce((t, x) => t + x.won, 0), last: pp[pp.length - 1] };
+    }).filter((r) => r.total > 0 || r.n);
+    const allTotal = rows.reduce((t, r) => t + r.total, 0) || 1;
+    $('spendProgs').replaceChildren(...rows.sort((a, b) => b.total - a.total).map((r) => el('div', { class: 'spend-row', style: '--pc:' + colorVar(r.p.id) },
+      el('span', { class: 'n', text: r.p.name }),
+      el('span', { class: 'v' }, el('b', { text: fmtWon(r.total) }), ' · ' + Math.round((r.total / allTotal) * 100) + '%'),
+      el('span', { class: 'm', text: [r.n ? '결제 ' + r.n + '회 ' + fmtWon(r.paid) : '기간 안 결제 없음', r.last && '지금 회당 ' + fmtWon(r.last.per) + ' (' + fmtWon(r.last.won) + '/' + r.last.units + '회)'].filter(Boolean).join(' · ') }))));
+    // 계산에서 빠진 것: 금액을 모르는 결제, 첫 결제 전 레슨
+    const miss = M.unknown.pays.filter((l) => inScope(l) && months.includes(monthKey(l.date)));
+    const before = M.unknown.before.filter((l) => inScope(l) && months.includes(monthKey(l.date)));
+    const byProg = (a) => Object.entries(a.reduce((o, l) => ((o[l.program] = (o[l.program] || 0) + 1), o), {})).map(([k, n]) => k + ' ' + n).join(', ');
+    const notes = [];
+    if (miss.length) notes.push('금액을 모르는 결제 ' + miss.length + '회(' + byProg(miss) + ')와 그 주기 레슨은 빠졌어요. 결제한 레슨 메모에 금액을 적으면 들어가요.');
+    if (mode === 'use' && before.length) notes.push('첫 결제 기록 전 레슨 ' + before.length + '회(' + byProg(before) + ')는 금액을 알 수 없어 빠졌어요.');
+    $('spendNote').replaceChildren(...notes.map((t) => el('div', { text: t })));
+    $('spendNote').hidden = !notes.length;
+    $('spendTable').replaceChildren(el('table', null,
+      el('thead', null, el('tr', null, el('th', { text: '월' }), ...keys.map((k) => el('th', { text: seriesName(k) })), el('th', { text: '합계' }))),
+      el('tbody', null, ...data.slice().reverse().map((d) => el('tr', null, el('td', { text: d.m }), ...keys.map((k) => el('td', { text: d[k] ? fmtWon(d[k]) : '-' })), el('td', { text: fmtWon(d.total) }))))));
+  }
   function statCancel({ cancels }) {
     const box = $('cancelBox'); box.replaceChildren();
     if (!cancels.length) { box.append(el('div', { class: 'empty', text: '선택한 기간에 취소한 레슨이 없어요.' })); return; }
@@ -1704,26 +1825,17 @@ nav.tabs button[aria-selected="true"] { color: var(--accent); }
   function niceMax(v) { if (v <= 4) return 4; const step = Math.pow(10, Math.floor(Math.log10(v))); const m = Math.ceil(v / step); return (m <= 2 ? 2 : m <= 5 ? 5 : 10) * step; }
   function roundTop(x, y, w, h, r) { r = Math.min(r, h, w / 2); if (h <= 0) return ''; return 'M' + x + ',' + (y + h) + 'V' + (y + r) + 'Q' + x + ',' + y + ' ' + (x + r) + ',' + y + 'H' + (x + w - r) + 'Q' + (x + w) + ',' + y + ' ' + (x + w) + ',' + (y + r) + 'V' + (y + h) + 'Z'; }
 
-  function monthlyChart(months, rows) {
-    // 색이 배정된 프로그램은 각자 색으로, 나머지는 기타로 묶는다(8색 초과 금지)
-    const order = sortedPrograms().map((p) => p.id);
-    const keys = [...new Set(rows.map((l) => (SLOT[l.programId] ? l.programId : 'other')))].sort((a, b) => (a === 'other') - (b === 'other') || order.indexOf(a) - order.indexOf(b));
-    const name = (k) => (k === 'other' ? '기타' : shortName(k));
-    const color = (k) => (k === 'other' ? cssVar('--c0') : colorHex(k));
-    const data = months.map((m) => { const o = { m, total: 0 }; keys.forEach((k) => (o[k] = 0)); return o; });
-    const idx = Object.fromEntries(months.map((m, i) => [m, i]));
-    rows.forEach((l) => { const i = idx[monthKey(l.date)]; if (i == null) return; const k = SLOT[l.programId] ? l.programId : 'other'; data[i][k]++; data[i].total++; });
-    $('monthlySub').textContent = months[0].replace('-', '.') + ' ~ ' + months[months.length - 1].replace('-', '.') + ' · 완료한 레슨 · 막대를 누르면 내역이 보여요';
-    $('monthlyLegend').replaceChildren(...keys.map((k) => el('span', null, el('i', { style: 'background:' + color(k) }), name(k))));
-    const chart = $('monthlyChart'); chart.replaceChildren(); clearTip(chart);
-    const W = Math.max(280, chart.clientWidth || 340), H = 220, L = 28, R = 8, T = 12, B = 26, pw = W - L - R, ph = H - T - B;
+  // 월별 누적 막대(프로그램별 색). data: [{ m:'YYYY-MM', total, [key]: 값 }], fmt: 값 표시, axis: 축 눈금 표시
+  function stackChart(chart, data, keys, name, color, fmt, axis, label) {
+    chart.replaceChildren(); clearTip(chart);
+    const W = Math.max(280, chart.clientWidth || 340), H = 220, L = 32, R = 8, T = 12, B = 26, pw = W - L - R, ph = H - T - B;
     const max = niceMax(Math.max(1, ...data.map((d) => d.total)));
     const band = pw / data.length, bw = Math.min(24, band * 0.62), y = (v) => T + ph - (v / max) * ph;
-    const svg = sv('svg', { viewBox: '0 0 ' + W + ' ' + H, role: 'img', 'aria-label': '월별 레슨 수 막대 차트' });
+    const svg = sv('svg', { viewBox: '0 0 ' + W + ' ' + H, role: 'img', 'aria-label': label });
     for (let i = 0; i <= 4; i++) {
       const v = (max / 4) * i, yy = y(v);
       svg.append(sv('line', { class: i === 0 ? 'base' : 'grid', x1: L, x2: W - R, y1: yy, y2: yy }));
-      const t = sv('text', { x: L - 6, y: yy + 4, 'text-anchor': 'end' }); t.textContent = Math.round(v); svg.append(t);
+      const t = sv('text', { x: L - 6, y: yy + 4, 'text-anchor': 'end' }); t.textContent = axis(v); svg.append(t);
     }
     const every = Math.ceil(data.length / 12);
     data.forEach((d, i) => {
@@ -1738,21 +1850,38 @@ nav.tabs button[aria-selected="true"] { color: var(--accent); }
         const t = sv('text', { x: x + bw / 2, y: H - 8, 'text-anchor': 'middle' });
         t.textContent = (+d.m.slice(5)) === 1 || i === 0 ? d.m.slice(2, 4) + '.' + (+d.m.slice(5)) : String(+d.m.slice(5)); svg.append(t);
       }
-      const hit = sv('rect', { class: 'hit', x: L + band * i, y: T, width: band, height: ph, tabindex: 0, 'aria-label': d.m + ' ' + d.total + '회' });
+      const hit = sv('rect', { class: 'hit', x: L + band * i, y: T, width: band, height: ph, tabindex: 0, 'aria-label': d.m + ' ' + fmt(d.total) });
       const show = () => {
         chart.classList.add('hovering'); chart.querySelectorAll('.mark.on').forEach((m) => m.classList.remove('on')); g.classList.add('on');
         const r = chart.getBoundingClientRect(), s = svg.getBoundingClientRect();
         tipAt(chart, ((x + bw / 2) / W) * s.width + (s.left - r.left), (y(d.total) / H) * s.height + (s.top - r.top),
-          [el('div', null, el('b', { text: d.total + '회' }), ' · ' + d.m.slice(0, 4) + '년 ' + (+d.m.slice(5)) + '월'),
-            ...stack.map((k) => el('div', { class: 'tr' }, el('span', null, el('i', { style: 'background:' + color(k) }), ' ' + name(k)), el('span', { text: d[k] })))]);
+          [el('div', null, el('b', { text: fmt(d.total) }), ' · ' + d.m.slice(0, 4) + '년 ' + (+d.m.slice(5)) + '월'),
+            ...stack.map((k) => el('div', { class: 'tr' }, el('span', null, el('i', { style: 'background:' + color(k) }), ' ' + name(k)), el('span', { text: fmt(d[k]) })))]);
       };
       hit.addEventListener('pointerenter', show); hit.addEventListener('click', show); hit.addEventListener('focus', show);
       hit.addEventListener('pointerleave', () => clearTip(chart)); hit.addEventListener('blur', () => clearTip(chart));
       svg.append(hit);
     });
     chart.append(svg);
+  }
+  // 색이 배정된 프로그램은 각자 색으로, 나머지는 기타로 묶는다(8색 초과 금지)
+  const seriesKey = (pid) => (SLOT[pid] ? pid : 'other');
+  const seriesName = (k) => (k === 'other' ? '기타' : shortName(k));
+  const seriesColor = (k) => (k === 'other' ? cssVar('--c0') : colorHex(k));
+  function seriesOrder(ks) {
+    const order = sortedPrograms().map((p) => p.id);
+    return [...new Set(ks)].sort((a, b) => (a === 'other') - (b === 'other') || order.indexOf(a) - order.indexOf(b));
+  }
+  function monthlyChart(months, rows) {
+    const keys = seriesOrder(rows.map((l) => seriesKey(l.programId)));
+    const data = months.map((m) => { const o = { m, total: 0 }; keys.forEach((k) => (o[k] = 0)); return o; });
+    const idx = Object.fromEntries(months.map((m, i) => [m, i]));
+    rows.forEach((l) => { const i = idx[monthKey(l.date)]; if (i == null) return; const k = seriesKey(l.programId); data[i][k]++; data[i].total++; });
+    $('monthlySub').textContent = months[0].replace('-', '.') + ' ~ ' + months[months.length - 1].replace('-', '.') + ' · 완료한 레슨 · 막대를 누르면 내역이 보여요';
+    $('monthlyLegend').replaceChildren(...keys.map((k) => el('span', null, el('i', { style: 'background:' + seriesColor(k) }), seriesName(k))));
+    stackChart($('monthlyChart'), data, keys, seriesName, seriesColor, (v) => v + '회', (v) => String(Math.round(v)), '월별 레슨 수 막대 차트');
     $('monthlyTable').replaceChildren(el('table', null,
-      el('thead', null, el('tr', null, el('th', { text: '월' }), ...keys.map((k) => el('th', { text: name(k) })), el('th', { text: '합계' }))),
+      el('thead', null, el('tr', null, el('th', { text: '월' }), ...keys.map((k) => el('th', { text: seriesName(k) })), el('th', { text: '합계' }))),
       el('tbody', null, ...data.slice().reverse().map((d) => el('tr', null, el('td', { text: d.m }), ...keys.map((k) => el('td', { text: d[k] })), el('td', { text: d.total }))))));
   }
   function hbarChart(container, items, label) {
@@ -1798,6 +1927,7 @@ nav.tabs button[aria-selected="true"] { color: var(--accent); }
   $('chipYesterday').addEventListener('click', () => { $('inDate').value = addDays(todayIso(), -1); S.dupOk = false; renderAdd(); });
   document.querySelectorAll('#repeatSeg button').forEach((b) => b.addEventListener('click', () => { S.repeat = +b.dataset.n; renderAdd(); }));
   $('saveBtn').addEventListener('click', save);
+  prefillPay($('inNote'), $('inPay'), () => S.pick);
   payNudge($('inPayNudge'), $('inNote'), $('inPay'));
   $('refreshBtn').addEventListener('click', reload);
   $('settingsBtn').addEventListener('click', () => { S.settingsOpen = !S.settingsOpen; render(); });
@@ -1813,6 +1943,7 @@ nav.tabs button[aria-selected="true"] { color: var(--accent); }
   $('sRange').addEventListener('change', renderStats);
   $('sStudent').addEventListener('change', renderStats);
   $('sProg').addEventListener('change', renderStats);
+  $('spendTableBtn').addEventListener('click', () => { const t = $('spendTable'); t.hidden = !t.hidden; $('spendTableBtn').textContent = t.hidden ? '표로 보기' : '표 닫기'; });
   $('monthlyTableBtn').addEventListener('click', () => { const t = $('monthlyTable'); t.hidden = !t.hidden; $('monthlyTableBtn').textContent = t.hidden ? '표로 보기' : '표 닫기'; });
   document.querySelectorAll('nav.tabs button').forEach((b) => b.addEventListener('click', () => switchTab(b.dataset.tab)));
   const redrawStats = () => { if (!S.settingsOpen && S.tab === 'stats') renderStats(); };
