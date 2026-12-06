@@ -123,6 +123,7 @@ input[type="date"], input[type="time"], input[type="text"], input[type="number"]
 .primary:disabled { opacity: .45; cursor: default; }
 .secondary { background: var(--surface); color: var(--ink); border: 1px solid var(--line); border-radius: var(--radius); padding: 12px; font-weight: 600; min-height: 48px; }
 .danger { background: var(--danger-soft); color: var(--danger); border: 0; border-radius: var(--radius); padding: 12px; font-weight: 700; min-height: 48px; }
+.pay-fix { display: block; margin-top: 8px; }
 .warn { background: var(--pay-soft); border-radius: var(--radius); padding: 12px 14px; font-size: 14px; display: grid; gap: 10px; }
 .btn-row { display: flex; gap: 8px; flex-wrap: wrap; }
 .btn-row > * { flex: 1 1 100px; }
@@ -378,6 +379,7 @@ nav.tabs button[aria-selected="true"] { color: var(--accent); }
       <label for="inNote">메모 <span style="font-weight:400;color:var(--muted)">(선택)</span></label>
       <input type="text" id="inNote" placeholder="예: 보강, 우천 실내, 투구 50개">
     </div>
+    <div id="inPayNudge" class="warn" hidden></div>
     <div id="dupWarn" class="warn" hidden></div>
     <button type="button" class="primary" id="saveBtn" disabled>레슨 저장</button>
   </section>
@@ -827,6 +829,8 @@ nav.tabs button[aria-selected="true"] { color: var(--accent); }
         const k = Math.max(0, p.cycle - p.sincePay); // 남은 회차
         p.remaining = k;
         p.nextPay = p.upcoming[k] || null;
+        // 주기를 넘겨 센 경우: 주기 다음 첫 완료 레슨이 결제 차례였다(결제 표시를 빠뜨렸을 수 있음)
+        p.missedPay = p.sincePay > p.cycle ? doneL[idx + p.cycle] : null;
       }
       return p;
     });
@@ -955,6 +959,21 @@ nav.tabs button[aria-selected="true"] { color: var(--accent); }
     let max = S.lessons.reduce((m, l) => Math.max(m, parseInt(l.id.slice(1), 10) || 0), 0);
     return Array.from({ length: n }, () => 'L' + String(++max).padStart(4, '0'));
   }
+  // 메모에 "결제"를 적고 결제 스위치는 꺼 둔 경우: 회차는 스위치로만 다시 세므로 켜자고 알려 준다
+  const mentionsPay = (text) => /결제/.test(text) && !/미결제|결제\s*(안|못|예정|해야|할)|다음\s*결제/.test(text);
+  function payNudge(box, note, pay) {
+    const show = () => {
+      box.hidden = pay.checked || !mentionsPay(note.value);
+      if (box.hidden) return;
+      box.replaceChildren(
+        el('div', { text: '메모에 "결제"가 있어요. 결제 후 회차는 결제 스위치를 켜야 1회부터 다시 세요.' }),
+        el('div', { class: 'btn-row' }, el('button', { type: 'button', class: 'primary', text: '결제로 표시', onclick: () => { pay.checked = true; pay.dispatchEvent(new Event('change')); show(); } })));
+    };
+    note.addEventListener('input', show);
+    pay.addEventListener('change', show);
+    show();
+    return show;
+  }
   function punch(n, cycle) {
     const total = Math.max(cycle || 0, n);
     const box = el('span', { class: 'punch', 'aria-hidden': 'true' });
@@ -1005,7 +1024,7 @@ nav.tabs button[aria-selected="true"] { color: var(--accent); }
     await run(async () => {
       const rows = await S.store.add(list);
       list.forEach((l, i) => { l.row = rows[i]; S.lessons.push(l); });
-      $('inPay').checked = false; $('inNote').value = ''; S.dupOk = false; S.repeat = 1;
+      $('inPay').checked = false; $('inNote').value = ''; S.dupOk = false; S.repeat = 1; $('inPayNudge').hidden = true;
       toast(p.name + ' ' + md(date) + (n > 1 ? ' 외 ' + (n - 1) + '회' : '') + (list[0].state === PLAN ? ' 일정 등록' : ' 저장'), n === 1 ? { label: '되돌리기', run: () => removeLesson(list[0], '저장을 취소했어요') } : null);
     });
   }
@@ -1306,6 +1325,8 @@ nav.tabs button[aria-selected="true"] { color: var(--accent); }
     });
     const pay = el('input', { type: 'checkbox', id: 'edPay', 'aria-label': '결제' }); pay.checked = l.payment;
     const note = el('input', { type: 'text', id: 'edNote', value: l.note });
+    const nudge = el('div', { class: 'warn', hidden: true });
+    payNudge(nudge, note, pay);
     const confirmBox = el('div', { class: 'warn', hidden: true },
       el('div', { text: '이 레슨을 시트에서 완전히 지울까요? 사정상 못 한 레슨이면 지우지 말고 "취소"로 두세요.' }),
       el('div', { class: 'btn-row' },
@@ -1321,6 +1342,7 @@ nav.tabs button[aria-selected="true"] { color: var(--accent); }
       el('div', { class: 'field' }, el('span', { class: 'lab', text: '진행' }), segControl([[DONE, '완료'], [PLAN, '예정'], [CANCEL, '사정상 취소']], state, (v) => { state = v; })),
       el('div', { class: 'card toggle' }, el('div', { class: 'lab', text: '결제' }), el('label', { class: 'switch' }, pay, el('span'))),
       el('div', { class: 'field' }, el('label', { for: 'edNote', text: '메모' }), note),
+      nudge,
       confirmBox,
       el('div', { class: 'btn-row' },
         el('button', { type: 'button', class: 'danger', text: '삭제', onclick: () => { confirmBox.hidden = false; } }),
@@ -1509,7 +1531,11 @@ nav.tabs button[aria-selected="true"] { color: var(--accent); }
       meta.append(parts.filter(Boolean).join(' · '));
       if (p.cycle && p.sincePay != null) {
         const due = p.sincePay >= p.cycle;
-        meta.append(parts[0] ? ' · ' : '', el('b', { text: p.nextPay ? '다음 결제 ' + md(p.nextPay.date) + ' 레슨' + (due ? ' (이번 차례)' : '') : due ? '다음 레슨에 결제할 차례' : '남은 ' + p.remaining + '회 · 예정 일정 없음' }));
+        meta.append(parts[0] ? ' · ' : '', el('b', { text: p.missedPay ? md(p.missedPay.date) + ' 레슨이 결제 차례였어요' : p.nextPay ? '다음 결제 ' + md(p.nextPay.date) + ' 레슨' + (due ? ' (이번 차례)' : '') : due ? '다음 레슨에 결제할 차례' : '남은 ' + p.remaining + '회 · 예정 일정 없음' }));
+        if (p.missedPay) {
+          const l = p.missedPay;
+          meta.append(el('button', { type: 'button', class: 'secondary pay-fix', text: md(l.date) + ' 레슨에 결제 표시', onclick: () => openEdit(l) }));
+        }
       }
       box.append(el('div', { class: 'cycle-row' },
         el('span', { class: 'n', text: p.name }),
@@ -1772,6 +1798,7 @@ nav.tabs button[aria-selected="true"] { color: var(--accent); }
   $('chipYesterday').addEventListener('click', () => { $('inDate').value = addDays(todayIso(), -1); S.dupOk = false; renderAdd(); });
   document.querySelectorAll('#repeatSeg button').forEach((b) => b.addEventListener('click', () => { S.repeat = +b.dataset.n; renderAdd(); }));
   $('saveBtn').addEventListener('click', save);
+  payNudge($('inPayNudge'), $('inNote'), $('inPay'));
   $('refreshBtn').addEventListener('click', reload);
   $('settingsBtn').addEventListener('click', () => { S.settingsOpen = !S.settingsOpen; render(); });
   $('newProgBtn').addEventListener('click', () => openProgram(null));
